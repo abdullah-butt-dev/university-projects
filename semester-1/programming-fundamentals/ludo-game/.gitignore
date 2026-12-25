@@ -1,0 +1,8 @@
+build/
+web/build/
+web/*.zip
+cmake-build-*/
+*.o
+*.exe
+.vscode/
+.idea/
