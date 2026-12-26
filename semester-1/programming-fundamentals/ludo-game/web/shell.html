@@ -7,7 +7,7 @@
 <style>
   html, body { margin: 0; height: 100%; background: #12142a; overflow: hidden; }
   body { display: flex; align-items: center; justify-content: center; }
-  canvas { display: block; outline: none; touch-action: none; }
+  canvas { display: block; outline: none; touch-action: none; width: 100vw !important; height: 100vh !important; height: 100dvh !important; }
   #msg { position: absolute; color: #c8cde1; font: 16px sans-serif; }
 </style>
 </head>
@@ -20,12 +20,13 @@
     print: function () {}, printErr: function () {},
     onRuntimeInitialized: function () { document.getElementById('msg').style.display = 'none'; }
   };
-  // Scale the canvas to fit the window (keeps the 1050 x 700 shape).
-  function fit() {
-    var c = document.getElementById('canvas'), s = Math.min(innerWidth / 1050, innerHeight / 700);
-    c.style.width = 1050 * s + 'px'; c.style.height = 700 * s + 'px';
+  // The game resizes the canvas itself to the real screen pixels (sharp on phones).
+  // Browsers keep sound muted until the first tap, click or key press: switch it on then.
+  function unlockAudio() {
+    var m = Module['SDL2'];
+    if (m && m.audioContext && m.audioContext.state === 'suspended') m.audioContext.resume();
   }
-  addEventListener('resize', fit); fit();
+  ['pointerdown', 'touchstart', 'mousedown', 'keydown'].forEach(function (e) { addEventListener(e, unlockAudio, true); });
 </script>
 {{{ SCRIPT }}}
 </body>

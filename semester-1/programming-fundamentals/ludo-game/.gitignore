@@ -6,3 +6,4 @@ cmake-build-*/
 *.exe
 .vscode/
 .idea/
+ludo_*.txt

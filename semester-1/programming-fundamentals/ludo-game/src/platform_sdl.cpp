@@ -8,6 +8,7 @@
 #include <cstdlib>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include <emscripten/html5.h>
 #endif
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "../third_party/stb_truetype.h"
@@ -39,6 +40,13 @@ static void vtx(float x, float y, Color c, float u = 0, float v = 0)
     p.color.r = COL_R(c); p.color.g = COL_G(c); p.color.b = COL_B(c); p.color.a = COL_A(c);
     p.tex_coord.x = u; p.tex_coord.y = v;
 }
+static void vtxRaw(float x, float y, Color c, float u, float v)   // position already in window pixels
+{
+    SDL_Vertex &p = vb[vn++];
+    p.position.x = x; p.position.y = y;
+    p.color.r = COL_R(c); p.color.g = COL_G(c); p.color.b = COL_B(c); p.color.a = COL_A(c);
+    p.tex_coord.x = u; p.tex_coord.y = v;
+}
 static void tri(float x1, float y1, float x2, float y2, float x3, float y3, Color c)
 {
     if (vn > 2990) flush();
@@ -46,12 +54,18 @@ static void tri(float x1, float y1, float x2, float y2, float x3, float y3, Colo
 }
 
 // ---------------------------------------------------------------- window and events
+static void freeAtlases();
+
 static void updateScale()
 {
     int ow, oh;
+    float old = scale;
     SDL_GetRendererOutputSize(ren, &ow, &oh);
+    bool wantPortrait = oh > ow;                    // phone held upright: use the portrait layout
+    if (wantPortrait != portrait) setLayout(wantPortrait);
     scale = fminf(ow / W, oh / H);
     offX = (ow - W * scale) / 2; offY = (oh - H * scale) / 2;
+    if (fabsf(scale - old) > 0.001f) freeAtlases();     // text is re-baked at the new pixel size (stays sharp)
 }
 
 static void toGame(int mx, int my, float *gx, float *gy)
@@ -63,11 +77,104 @@ static void toGame(int mx, int my, float *gx, float *gy)
     *gx = (mx * k - offX) / scale; *gy = (my * k - offY) / scale;
 }
 
+#ifdef __EMSCRIPTEN__
+// In the browser the canvas is drawn at the real screen resolution (CSS size x device pixel ratio),
+// so everything stays sharp on phones. Mouse and touch are read straight from the page.
+static float webMouseX = 0, webMouseY = 0, webClickX = 0, webClickY = 0;
+static bool webClick = false;
+
+static void webToCanvas(double tx, double ty, float *cx, float *cy)
+{
+    double cw, ch;
+    int w, h;
+    emscripten_get_element_css_size("#canvas", &cw, &ch);
+    emscripten_get_canvas_element_size("#canvas", &w, &h);
+    *cx = (float)(tx * (cw > 0 ? w / cw : 1));
+    *cy = (float)(ty * (ch > 0 ? h / ch : 1));
+}
+static EM_BOOL onMouseDown(int, const EmscriptenMouseEvent *e, void *)
+{
+    if (e->button == 0) { webToCanvas(e->targetX, e->targetY, &webClickX, &webClickY); webMouseX = webClickX; webMouseY = webClickY; webClick = true; }
+    return EM_TRUE;
+}
+static EM_BOOL onMouseMove(int, const EmscriptenMouseEvent *e, void *)
+{
+    webToCanvas(e->targetX, e->targetY, &webMouseX, &webMouseY);
+    return EM_FALSE;
+}
+static EM_BOOL onTouchStart(int, const EmscriptenTouchEvent *e, void *)
+{
+    if (e->numTouches > 0)
+    {
+        webToCanvas(e->touches[0].targetX, e->touches[0].targetY, &webClickX, &webClickY);
+        webMouseX = webClickX; webMouseY = webClickY; webClick = true;
+    }
+    return EM_TRUE;                                  // also stops the browser from scrolling or zooming
+}
+
+static void syncCanvasSize()                         // make the canvas as many pixels as the screen shows
+{
+    double cw, ch;
+    emscripten_get_element_css_size("#canvas", &cw, &ch);
+    double dpr = emscripten_get_device_pixel_ratio();
+    int tw = (int)(cw * dpr + 0.5), th = (int)(ch * dpr + 0.5);
+    if (tw < 2 || th < 2) return;
+    if (tw > 2600) { th = th * 2600 / tw; tw = 2600; }
+    int w, h;
+    emscripten_get_canvas_element_size("#canvas", &w, &h);
+    if (w != tw || h != th) { SDL_SetWindowSize(win, tw, th); updateScale(); }
+}
+#endif
+
+// ---- sound: a tiny mixer. Every sound id is one "voice"; playing it again restarts it.
+static const short *vData[8];
+static int vLen[8], vPos[8];
+static SDL_AudioDeviceID audioDev = 0;
+
+static void audioCallback(void *, Uint8 *stream, int len)
+{
+    short *out = (short *)stream;
+    for (int i = 0; i < len / 2; i++)
+    {
+        int sum = 0;
+        for (int v = 0; v < 8; v++) if (vPos[v] < vLen[v]) sum += vData[v][vPos[v]++];
+        out[i] = (short)(sum > 32767 ? 32767 : sum < -32768 ? -32768 : sum);
+    }
+}
+
+static void openAudio()
+{
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) return;
+    SDL_AudioSpec want, have;
+    SDL_zero(want);
+    want.freq = 22050; want.format = AUDIO_S16SYS; want.channels = 1; want.samples = 1024; want.callback = audioCallback;
+    audioDev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    if (audioDev) SDL_PauseAudioDevice(audioDev, 0);
+}
+
+void platformLoadSound(int id, const short *samples, int count)
+{
+    vData[id] = samples; vLen[id] = count; vPos[id] = count;      // idle
+}
+
+void platformPlay(int id)
+{
+    if (!audioDev || !vData[id]) return;
+    SDL_LockAudioDevice(audioDev);
+    vPos[id] = 0;
+    SDL_UnlockAudioDevice(audioDev);
+}
+
 static unsigned char *fontData = 0;
 
 bool platformInit(const char *title)
 {
     if (SDL_Init(SDL_INIT_VIDEO) != 0) return false;
+    openAudio();
+#ifdef __EMSCRIPTEN__
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);   // smooth (anti-aliased) edges in the browser
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4);
+#endif
     win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1050, 700, SDL_WINDOW_RESIZABLE);
     if (!win) return false;
     ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
@@ -76,6 +183,12 @@ bool platformInit(const char *title)
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
     updateScale();
+#ifdef __EMSCRIPTEN__
+    emscripten_set_mousedown_callback("#canvas", 0, 1, onMouseDown);
+    emscripten_set_mousemove_callback("#canvas", 0, 1, onMouseMove);
+    emscripten_set_touchstart_callback("#canvas", 0, 1, onTouchStart);
+    syncCanvasSize();
+#endif
 
     const char *fonts[] = {"assets/DejaVuSans.ttf", "../assets/DejaVuSans.ttf", "DejaVuSans.ttf",
                            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "C:/Windows/Fonts/arial.ttf",
@@ -116,13 +229,21 @@ double platformTime() { return SDL_GetTicks() / 1000.0; }
 
 void platformMouse(float *x, float *y)
 {
+#ifdef __EMSCRIPTEN__
+    *x = (webMouseX - offX) / scale; *y = (webMouseY - offY) / scale;
+#else
     int mx, my;
     SDL_GetMouseState(&mx, &my);
     toGame(mx, my, x, y);
+#endif
 }
 
 int platformPollEvent()
 {
+#ifdef __EMSCRIPTEN__
+    syncCanvasSize();
+    if (webClick) { webClick = false; evX = (webClickX - offX) / scale; evY = (webClickY - offY) / scale; return EV_CLICK; }
+#endif
     SDL_Event e;
     while (SDL_PollEvent(&e))
     {
@@ -133,11 +254,13 @@ int platformPollEvent()
             if (e.key.keysym.sym == SDLK_ESCAPE) return EV_ESCAPE;
             if (e.key.keysym.sym == SDLK_SPACE) return EV_SPACE;
         }
+#ifndef __EMSCRIPTEN__
         if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT)
         {
             toGame(e.button.x, e.button.y, &evX, &evY);
             return EV_CLICK;
         }
+#endif
     }
     return EV_NONE;
 }
@@ -205,7 +328,7 @@ void gfxPolygon(const float *xy, int n, Color fill, Color line, float lw)
 void gfxCircle(float cx, float cy, float r, Color fill, Color line, float lw)
 {
     useTex(0);
-    int seg = (int)fmaxf(20, fminf(80, r * 1.6f));
+    int seg = (int)fmaxf(20, fminf(120, (r + (lw > 0 ? lw : 0)) * scale * 0.9f));
     if (COL_A(fill))
         for (int i = 0; i < seg; i++)
         {
@@ -226,10 +349,17 @@ void gfxCircle(float cx, float cy, float r, Color fill, Color line, float lw)
     }
 }
 
-// ---- text: one glyph atlas per font size, baked on first use with stb_truetype
-static stbtt_bakedchar cdata[128][96];
-static SDL_Texture *atlas[128];
-static int atlasW[128];
+// ---- text: one glyph atlas per pixel size, baked on first use with stb_truetype.
+// Glyphs are baked at the real on-screen pixel size, so text stays sharp on phones.
+static stbtt_bakedchar cdata[161][96];
+static SDL_Texture *atlas[161];
+static int atlasW[161];
+
+static void freeAtlases()
+{
+    for (int i = 0; i < 161; i++)
+        if (atlas[i]) { SDL_DestroyTexture(atlas[i]); atlas[i] = 0; }
+}
 
 static bool ensureAtlas(int size)
 {
@@ -258,29 +388,35 @@ static bool ensureAtlas(int size)
 void gfxText(const char *s, float x, float y, int size, Color c, int align, bool bold)
 {
     if (!fontData || !*s) return;
-    if (size > 127) size = 127;
-    if (!ensureAtlas(size)) return;
+    int P = (int)(size * scale + 0.5f);                 // glyph size in real screen pixels
+    float f = 1;                                        // only very large text is scaled up from the biggest atlas
+    if (P < 6) P = 6;
+    if (P > 160) { f = P / 160.0f; P = 160; }
+    if (!ensureAtlas(P)) return;
 
     float w = 0;
     for (const char *t = s; *t; t++)
-        if ((unsigned char)*t >= 32 && (unsigned char)*t < 128) w += cdata[size][(unsigned char)*t - 32].xadvance;
-    float left = align == 0 ? x : align == 2 ? x - w : x - w / 2;
-    float base = align == 3 ? y + 0.365f * size : y + size;     // baseline (matches the SFML look)
-    float bo = bold ? size * 0.03f + 0.4f : 0;                    // bold = draw twice, slightly shifted
+        if ((unsigned char)*t >= 32 && (unsigned char)*t < 128) w += cdata[P][(unsigned char)*t - 32].xadvance;
+    w *= f;
+    float sx = x * scale + offX;
+    float left = align == 0 ? sx : align == 2 ? sx - w : sx - w / 2;
+    float base = (align == 3 ? y + 0.365f * size : y + size) * scale + offY;   // baseline (matches the SFML look)
+    float bo = bold ? (size * 0.03f + 0.4f) * scale : 0;                         // bold = draw twice, slightly shifted
 
-    useTex(atlas[size]);
+    useTex(atlas[P]);
     for (int pass = 0; pass < (bold ? 2 : 1); pass++)
     {
-        float xp = left + pass * bo, yp = base;
+        float xp = 0, yp = 0;
         for (const char *t = s; *t; t++)
         {
             int ch = (unsigned char)*t;
             if (ch < 32 || ch >= 128) continue;
             stbtt_aligned_quad q;
-            stbtt_GetBakedQuad(cdata[size], atlasW[size], atlasW[size], ch - 32, &xp, &yp, &q, 1);
+            stbtt_GetBakedQuad(cdata[P], atlasW[P], atlasW[P], ch - 32, &xp, &yp, &q, 1);
             if (vn > 2990) flush();
-            vtx(q.x0, q.y0, c, q.s0, q.t0); vtx(q.x1, q.y0, c, q.s1, q.t0); vtx(q.x1, q.y1, c, q.s1, q.t1);
-            vtx(q.x0, q.y0, c, q.s0, q.t0); vtx(q.x1, q.y1, c, q.s1, q.t1); vtx(q.x0, q.y1, c, q.s0, q.t1);
+            float x0 = left + pass * bo + q.x0 * f, x1 = left + pass * bo + q.x1 * f, y0 = base + q.y0 * f, y1 = base + q.y1 * f;
+            vtxRaw(x0, y0, c, q.s0, q.t0); vtxRaw(x1, y0, c, q.s1, q.t0); vtxRaw(x1, y1, c, q.s1, q.t1);
+            vtxRaw(x0, y0, c, q.s0, q.t0); vtxRaw(x1, y1, c, q.s1, q.t1); vtxRaw(x0, y1, c, q.s0, q.t1);
         }
     }
 }

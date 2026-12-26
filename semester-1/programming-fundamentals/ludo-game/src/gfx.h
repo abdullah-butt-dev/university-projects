@@ -25,6 +25,12 @@ int platformPollEvent();
 double platformTime();                             // seconds since start
 void platformMouse(float *x, float *y);            // mouse position in game coordinates
 
+// sound (mono, 22050 Hz, 16-bit samples) and small persistent storage (save game, settings)
+void platformLoadSound(int id, const short *samples, int count);
+void platformPlay(int id);
+void platformStore(const char *key, const char *text);            // desktop: file, browser: localStorage
+bool platformLoad(const char *key, char *buf, int cap);           // false if nothing stored
+
 // drawing (all coordinates are in game coordinates)
 void gfxClear(Color c);
 void gfxPresent();

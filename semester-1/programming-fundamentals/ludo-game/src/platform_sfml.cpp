@@ -1,5 +1,6 @@
 // platform_sfml.cpp - desktop back-end: implements gfx.h with the SFML library.
 #include <SFML/Graphics.hpp>
+#include <SFML/Audio.hpp>
 #include "gfx.h"
 #include "config.h"
 
@@ -7,6 +8,8 @@ static sf::RenderWindow window;
 static sf::View view;
 static sf::Font font;
 static sf::Clock clk;
+static sf::SoundBuffer sndBuf[8];
+static sf::Sound snd[8];
 float evX, evY;
 
 static sf::Color sfc(Color c) { return sf::Color(COL_R(c), COL_G(c), COL_B(c), COL_A(c)); }
@@ -16,6 +19,8 @@ static void applyView()
 {
     sf::Vector2u s = window.getSize();
     if (s.x == 0 || s.y == 0) return;
+    bool wantPortrait = s.y > s.x;                  // phone held upright: use the portrait layout
+    if (wantPortrait != portrait) setLayout(wantPortrait);
     float winRatio = (float)s.x / s.y, ratio = W / H, sx = 1, sy = 1;
     if (winRatio > ratio) sx = ratio / winRatio; else sy = winRatio / ratio;
     view.setSize(W, H);
@@ -35,6 +40,12 @@ bool platformInit(const char *title)
     for (int i = 0; i < 6; i++) if (font.loadFromFile(fonts[i])) break;
     return true;
 }
+
+void platformLoadSound(int id, const short *samples, int count)
+{
+    if (sndBuf[id].loadFromSamples(samples, count, 1, 22050)) snd[id].setBuffer(sndBuf[id]);
+}
+void platformPlay(int id) { snd[id].play(); }
 
 void platformRun(void (*frame)()) { while (window.isOpen()) frame(); }
 void platformQuit() { window.close(); }

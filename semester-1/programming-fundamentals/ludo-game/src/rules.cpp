@@ -3,6 +3,8 @@
 #include "config.h"
 #include "state.h"
 #include "rules.h"
+#include "sound.h"
+#include "savegame.h"
 
 int trackIndex(int s, int progress) { return (START[s] + progress) % 52; }
 bool isSafe(int idx) { return idx % 13 == 0 || idx % 13 == 8; }
@@ -48,6 +50,7 @@ void endTurn(bool extra)
     if (!extra) active = (active + 1) % numPlayers;
     message = std::string(NAMES[seat[active]]) + (extra ? " gets another turn!" : "'s turn");
     restartClock();
+    saveGame();                                     // autosave, so the game can be continued later
 }
 
 void rollDice()
@@ -56,6 +59,7 @@ void rollDice()
     diceValue = rand() % 6 + 1;
     hasRolled = true;
     turns++;
+    playSound(SND_ROLL);
     message = std::string(NAMES[seat[active]]) + " rolled " + std::to_string(diceValue);
     if (legalMoves(active, diceValue, legal) == 0) message += " - no move possible";
     restartClock();
@@ -78,21 +82,28 @@ void moveToken(int t)
 
     bool won = true;
     for (int k = 0; k < 4; k++) if (tokens[active][k] != FINISHED) won = false;
-    if (won) { winner = active; state = 2; return; }
+    if (won) { winner = active; state = 2; playSound(SND_WIN); clearSave(); return; }
+    playSound(captured ? SND_CAPTURE : now == FINISHED ? SND_HOME : SND_MOVE);
     endTurn(diceValue == 6 || captured);
 }
 
-void startGame(int count, int humans)
+// Board corner of the i-th player. The first player has the chosen color, the others follow clockwise;
+// with two players the second one sits on the opposite corner.
+int seatFor(int count, int color, int i) { return (color + (count == 2 ? i * 2 : i)) % 4; }
+
+void startGame(int count, int humans, int color)
 {
     numPlayers = count;
     for (int p = 0; p < count; p++)
     {
-        seat[p] = (count <= 2 && p == 1) ? 2 : p;       // two players sit on opposite corners
+        seat[p] = seatFor(count, color, p);
         isCpu[p] = p >= humans;
         captures[p] = 0;
         for (int t = 0; t < 4; t++) tokens[p][t] = -1;
     }
     active = 0; turns = 0; diceValue = 0; hasRolled = false; state = 1;
+    menuPlayers = count; menuHumans = humans; menuColor = color;
     message = "Roll the dice";
     restartClock();
+    saveGame();
 }

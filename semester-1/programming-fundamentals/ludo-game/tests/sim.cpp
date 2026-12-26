@@ -16,7 +16,7 @@ int main()
         int finished = 0, wins = 0, games = 400;
         for (int g = 0; g < games; g++)
         {
-            startGame(n, 0);
+            startGame(n, 0, g % 4);                       // every start color is tested
             int guard = 0;
             while (state == 1 && guard < 40000)
             {

@@ -9,4 +9,5 @@ int autoChoice(int legal[], int n);                // the only sensible move, or
 void endTurn(bool extra);
 void rollDice();
 void moveToken(int t);
-void startGame(int count, int humans);
+int seatFor(int count, int color, int i);          // board corner of the i-th player
+void startGame(int count, int humans, int color);

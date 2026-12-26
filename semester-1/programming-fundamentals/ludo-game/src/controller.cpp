@@ -3,28 +3,42 @@
 #include "state.h"
 #include "rules.h"
 #include "ai.h"
+#include "sound.h"
+#include "savegame.h"
 #include "draw_helpers.h"
 #include "board_view.h"
 #include "controller.h"
+
+// A button was pressed: make a click sound and report it.
+static bool pressed(int id, float mx, float my)
+{
+    if (!hit(id, mx, my)) return false;
+    playSound(SND_CLICK);
+    return true;
+}
 
 void handleClick(float mx, float my)
 {
     int legal[4];
     if (state == 0)
     {
-        for (int i = 0; i < 3; i++) if (hit(i, mx, my)) { menuPlayers = i + 2; if (menuHumans > menuPlayers) menuHumans = menuPlayers; }
-        for (int i = 0; i <= menuPlayers; i++) if (hit(3 + i, mx, my)) menuHumans = i;
-        if (hit(8, mx, my)) startGame(menuPlayers, menuHumans);
+        if (pressed(14, mx, my)) toggleSound();
+        for (int i = 0; i < 3; i++) if (pressed(i, mx, my)) { menuPlayers = i + 2; if (menuHumans > menuPlayers) menuHumans = menuPlayers; }
+        for (int i = 0; i <= menuPlayers; i++) if (pressed(3 + i, mx, my)) menuHumans = i;
+        for (int i = 0; i < 4; i++) if (menuHumans > 0 && pressed(16 + i, mx, my)) menuColor = i;
+        if (saveExists && pressed(13, mx, my) && !loadGame()) clearSave();     // continue the saved game
+        if (pressed(8, mx, my)) startGame(menuPlayers, menuHumans, menuColor);
     }
     else if (state == 2)
     {
-        if (hit(9, mx, my)) startGame(numPlayers, menuHumans);
-        if (hit(10, mx, my)) state = 0;
-        if (hit(11, mx, my)) platformQuit();
+        if (pressed(9, mx, my)) startGame(numPlayers, menuHumans, menuColor);
+        if (pressed(10, mx, my)) state = 0;
+        if (pressed(11, mx, my)) platformQuit();
     }
     else
     {
-        if (hit(12, mx, my)) { state = 0; return; }
+        if (pressed(12, mx, my)) { state = 0; return; }
+        if (pressed(15, mx, my)) { toggleSound(); return; }
         if (isCpu[active]) return;
         if (!hasRolled)                                          // click on the dice rolls it
         {
