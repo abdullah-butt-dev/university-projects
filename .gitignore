@@ -160,3 +160,5 @@ vite.config.ts.timestamp-*
 **/build/
 **/web/build/
 *.zip
+semester-1/programming-fundamentals/emsdk/
+semester-1/programming-fundamentals/ludo-game/ludo_save.txt
